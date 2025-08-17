@@ -1,0 +1,45 @@
+<?php
+    require __DIR__.'/../app/config.php'; require_admin();
+    $csrf = $_SESSION['csrf'] ?? ($_SESSION['csrf']=bin2hex(random_bytes(32)));
+    ?><!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Slots anlegen – Einfacher Planer</title><link rel="stylesheet" href="/friseur/public/assets/css/index.css"><style>
+    .layout{display:grid; grid-template-columns: 320px 1fr; gap:12px}
+    .month{background:var(--card); border:1px solid var(--border); border-radius:12px; box-shadow:var(--shadow); padding:10px}
+    .month .bar{display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; gap:6px; flex-wrap:wrap}
+    .month .grid{display:grid; grid-template-columns:repeat(7,1fr); gap:6px}
+    .daybtn{padding:12px; border:1px solid var(--border); border-radius:10px; text-align:center; cursor:pointer; background:var(--bg-1)}
+    .daybtn.today{outline:2px solid var(--accent)} .daybtn.sel{background:rgba(97,168,255,.15); border-color: var(--accent)}
+    .dow{font-size:12px; color:var(--muted); text-align:center}
+    .panel{background:var(--card); border:1px solid var(--border); border-radius:12px; box-shadow:var(--shadow); padding:12px}
+    .timeRow{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px dashed var(--border); padding:8px 0}
+    .timeRow .left{display:flex; align-items:center; gap:10px}
+    .timeRow .t{font-feature-settings:'tnum' 1; font-variant-numeric: tabular-nums; min-width:64px; color:var(--muted)}
+    .timeRow .btn{padding:8px 12px} .badges{display:flex; flex-wrap:wrap; gap:6px}
+    .badge{border-radius:999px; padding:4px 8px; font-size:12px; border:1px solid var(--border)} .badge.free{background:rgba(0,208,132,.16); border-color:rgba(0,208,132,.4); cursor:pointer}
+    .badge.pending{background:rgba(245,158,11,.18); border-color:rgba(245,158,11,.45)} .badge.accepted{background:rgba(16,185,129,.18); border-color:rgba(16,185,129,.45)} .badge.declined{background:rgba(239,68,68,.18); border-color:rgba(239,68,68,.45)}
+    .cfg{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px}
+    @media (max-width:900px){ .layout{grid-template-columns:1fr} .month{order:2} .panel{order:1} }
+    .msg{border:1px solid var(--border); border-radius:12px; padding:10px; margin:10px 0} .msg.err{border-color:#ef4444} .msg.ok{border-color:#10b981}
+    </style></head><body class="calendar-body"><div class="page">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>Einfacher Slot‑Planer</h2><div class="btns"><a class="btn ghost" href="/friseur/public/admin.php">↩︎ Admin</a><a class="btn ghost" id="todayBtn">Heute</a></div></div>
+    <div id="flash" class="msg" style="display:none"></div>
+    <div class="cfg card"><label>Dauer <select id="dur"><option>15</option><option selected>30</option><option>45</option><option>60</option></select> Min</label>
+    <label>Auto‑füllen bis <input id="autountil" type="time" value="18:00"></label><button class="btn primary" id="autoBtn" type="button">Auto‑füllen</button>
+    <span class="muted">Tippe Zeit → legt einen Slot an. Auto‑füllen erstellt Kette ab der frühesten freien Zeit.</span></div>
+    <div class="layout"><div class="month"><div class="bar"><div style="display:flex;gap:6px"><button class="btn ghost" id="prevM">‹</button><button class="btn ghost" id="nextM">›</button></div><div><strong id="lbl"></strong></div></div>
+    <div class="grid" id="dow"><?php foreach(['Mo','Di','Mi','Do','Fr','Sa','So'] as $d) echo '<div class="dow">'.$d.'</div>'; ?></div><div class="grid" id="days"></div></div>
+    <div class="panel"><h3 id="dayTitle">Tag wählen</h3><div id="rows"></div></div></div></div>
+    <script>
+    const csrf = "<?= htmlspecialchars($csrf,ENT_QUOTES) ?>"; const API="/friseur/public/admin_slots_api.php";
+    const daysEl=document.getElementById('days'); const lbl=document.getElementById('lbl'); const rowsEl=document.getElementById('rows'); const dayTitle=document.getElementById('dayTitle'); const durSel=document.getElementById('dur'); const autoBtn=document.getElementById('autoBtn'); const autoUntil=document.getElementById('autountil'); const flash=document.getElementById('flash');
+    function showMsg(text, ok=false){ flash.textContent=text; flash.className='msg '+(ok?'ok':'err'); flash.style.display='block'; setTimeout(()=>{ flash.style.display='none'; },4000); }
+    let view=new Date(); view.setDate(1); let selectedDate=null; function fmtDate(d){return d.toISOString().slice(0,10);} function pad(n){return (n+'').padStart(2,'0');} function fmtTime(h,m){return pad(h)+':'+pad(m);} function minutes(s){const [h,m]=s.split(':').map(Number); return h*60+m;} function timeStr(min){const h=Math.floor(min/60), m=min%60; return pad(h)+':'+pad(m);}
+    function monthMatrix(d){ const year=d.getFullYear(), month=d.getMonth(); const first=new Date(year,month,1); let start=new Date(first); const dow=(first.getDay()+6)%7; start.setDate(first.getDate()-dow); const cells=[]; for(let i=0;i<42;i++){ const cur=new Date(start); cur.setDate(start.getDate()+i); cells.push(cur);} return cells; }
+    function renderMonth(){ lbl.textContent=view.toLocaleDateString('de-DE',{month:'long',year:'numeric'}); daysEl.innerHTML=''; const cells=monthMatrix(view); const today=new Date(); today.setHours(0,0,0,0); cells.forEach(d=>{ const btn=document.createElement('button'); btn.type='button'; btn.className='daybtn'; if(d.toDateString()===today.toDateString()) btn.classList.add('today'); if(selectedDate && fmtDate(d)===selectedDate) btn.classList.add('sel'); btn.textContent=d.getDate(); btn.addEventListener('click',()=>{ selectedDate=fmtDate(d); renderMonth(); loadDay(selectedDate); }, {passive:true}); daysEl.appendChild(btn); }); }
+    async function api(act,data,method='POST'){ try{ if(method==='GET'){ const q=new URLSearchParams(data).toString(); const res=await fetch(`${API}?act=${act}&${q}`,{headers:{'X-CSRF-Token':csrf}}); if(!res.ok) throw new Error('HTTP '+res.status); return await res.json(); } else { const fd=new FormData(); for(const k in data) fd.append(k,data[k]); fd.append('act',act); fd.append('csrf',csrf); const res=await fetch(API,{method:'POST',body:fd,headers:{'X-CSRF-Token':csrf}}); if(!res.ok) throw new Error('HTTP '+res.status); return await res.json(); } } catch(e){ showMsg('Fehler bei der Verbindung: '+e.message,false); return {ok:false,error:e.message}; } }
+    function rowTemplate(time){ return `<div class="timeRow"><div class="left"><div class="t">${time}</div><button class="btn ghost add" data-time="${time}" type="button">+ Slot</button></div><div class="badges" data-for="${time}"></div></div>`; }
+    async function loadDay(date){ dayTitle.textContent=new Date(date).toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'}); rowsEl.innerHTML=''; const hours=[8,9,10,11,12,13,14,15,16,17,18,19,20]; const times=[]; hours.forEach(h=>{ for(let m=0;m<60;m+=15){ times.push(fmtTime(h,m)); }}); times.forEach(t=> rowsEl.insertAdjacentHTML('beforeend', rowTemplate(t))); rowsEl.querySelectorAll('.add').forEach(btn=>{ btn.addEventListener('click', async ()=>{ const start=btn.dataset.time; const dur=parseInt(durSel.value,10); const end=timeStr(minutes(start)+dur); const r=await api('create',{date,start,end}); if(!r.ok){ showMsg(r.error||'Unbekannter Fehler'); return; } if(r.added){ showMsg('Slot angelegt',true); } else { showMsg('Slot war bereits vorhanden',true); } loadSlots(date); }, {passive:true}); }); await loadSlots(date); }
+    async function loadSlots(date){ const r=await api('list',{from:date,to:date},'GET'); rowsEl.querySelectorAll('.badges').forEach(b=> b.innerHTML=''); if(r.ok){ r.rows.forEach(row=>{ const start=row.start_time.slice(0,5), end=row.end_time.slice(0,5); const wrap=rowsEl.querySelector(`.badges[data-for="${start}"]`); if(!wrap) return; const b=document.createElement('span'); b.className='badge '+row.state; b.textContent=`${start}–${end}`+(row.customer_name?` · ${row.customer_name}`:''); if(row.state==='free'){ b.title='Tippen zum Löschen'; b.addEventListener('click', async ()=>{ if(!confirm('Freien Slot löschen?')) return; const rr=await api('delete',{id:row.id}); if(rr.ok){ showMsg('Slot gelöscht',true); loadSlots(date); } else { showMsg(rr.error||'Fehler'); } }, {passive:true}); } wrap.appendChild(b); }); } else { showMsg(r.error||'Konnte Slots nicht laden'); } }
+    document.getElementById('prevM').addEventListener('click', ()=>{ view.setMonth(view.getMonth()-1); renderMonth(); }, {passive:true}); document.getElementById('nextM').addEventListener('click', ()=>{ view.setMonth(view.getMonth()+1); renderMonth(); }, {passive:true}); document.getElementById('todayBtn').addEventListener('click', ()=>{ selectedDate=new Date().toISOString().slice(0,10); view=new Date(); view.setDate(1); renderMonth(); loadDay(selectedDate); }, {passive:true});
+    renderMonth(); selectedDate=new Date().toISOString().slice(0,10); loadDay(selectedDate);
+    </script></body></html>
